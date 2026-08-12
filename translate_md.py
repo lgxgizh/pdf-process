@@ -8,7 +8,6 @@
        输出：<原名>_zh.md 和 <原名>_zh.pdf
 """
 
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -133,10 +132,9 @@ def main():
         if config.AUTO_PDF:
             print("  正在转 PDF...")
             try:
-                subprocess.run(
-                    [sys.executable, str(Path(__file__).with_name("md_to_pdf.py")), str(out_md)],
-                    check=True,
-                )
+                import md_to_pdf
+                out_pdf = out_md.with_suffix(".pdf")
+                md_to_pdf.render_pdf(out_md, out_pdf)
             except Exception as e:
                 print("  转 PDF 失败 %s：%s" % (out_md.name, e))
 

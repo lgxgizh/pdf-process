@@ -254,9 +254,9 @@ class App:
 
         # 3. PDF
         zh_pdf = os.path.join(outdir, stem + "_zh.pdf")
-        log("  [3/3] Edge 生成 PDF 中...")
+        log("  [3/3] 渲染 PDF 中（%s）..." % config.PDF_RENDERER)
         self.q.put(("status", prefix + "正在生成PDF…"))
-        md_to_pdf.md_to_pdf(zh_md, zh_pdf)
+        md_to_pdf.render_pdf(zh_md, zh_pdf)
         self.q.put(("status", prefix + "完成"))
         log("  完成：%s" % zh_pdf)
 

@@ -24,3 +24,7 @@ CHUNK_CHARS = int(os.environ.get("CHUNK_CHARS", "100000"))
 MAX_RETRY = 3            # 单块失败重试次数
 LLM_REQUEST_TIMEOUT = int(os.environ.get("LLM_REQUEST_TIMEOUT", "1800"))  # 秒；大块翻译输出 5 万 token 需 10~20 分钟
 AUTO_PDF = True          # 翻译完成后自动调用 md_to_pdf.py 转 PDF（GUI/流水线会置 False）
+
+# PDF 渲染器：typst（默认，公式原生、离线可用）或 edge（HTML 渲染，需联网加载 MathJax）
+PDF_RENDERER = os.environ.get("PDF_RENDERER", "typst")
+TYPST_BIN = os.environ.get("TYPST_BIN", "")  # 留空自动查找 D:\typst\typst.exe 或 PATH

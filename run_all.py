@@ -63,8 +63,8 @@ def process_one(token, pdf_path):
     print("[2/3] 大模型翻译：%s -> %s" % (en_md, zh_md))
     translate_md.translate_md(en_md, zh_md)
 
-    print("[3/3] 转 PDF：%s" % zh_pdf)
-    md_to_pdf.md_to_pdf(zh_md, zh_pdf)
+    print("[3/3] 转 PDF（%s）：%s" % (config.PDF_RENDERER, zh_pdf))
+    md_to_pdf.render_pdf(zh_md, zh_pdf)
     print("完成：%s" % zh_pdf)
 
 

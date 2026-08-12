@@ -17,6 +17,18 @@ from pathlib import Path
 
 import markdown
 
+import config
+
+
+def render_pdf(md_path, out_pdf) -> None:
+    """按 config.PDF_RENDERER 选择渲染器：typst（默认）或 edge。"""
+    if config.PDF_RENDERER == "edge":
+        md_to_pdf(md_path, out_pdf)
+        return
+    import md_to_pdf_typst
+    md_to_pdf_typst.md_to_pdf(md_path, out_pdf)
+
+
 EDGE_CANDIDATES = [
     r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
     r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",

@@ -4,7 +4,7 @@
 
 ![Python](https://img.shields.io/badge/Python-3.8%2B-blue)
 ![Platform](https://img.shields.io/badge/Platform-Windows-lightgrey)
-![Version](https://img.shields.io/badge/version-0.0.1-orange)
+![Version](https://img.shields.io/badge/version-0.0.4-orange)
 ![License](https://img.shields.io/badge/License-MIT-green)
 
 基于 [百度智能云 PaddleOCR-VL 文档解析](https://ai.baidu.com/ai-doc/OCR/3mi73at9o) + OpenAI 兼容大模型接口（如 DeepSeek），把英文 PDF 文档转换成排版良好的中文 PDF，支持表格、公式、代码块。
@@ -14,7 +14,7 @@
 - 🖥️ **双入口**：Tkinter 图形界面 + 命令行一键流水线
 - 📄 **高质量 OCR**：PaddleOCR-VL 文档解析，保留 Markdown 结构与表格/公式
 - 🌐 **大模型翻译**：OpenAI 兼容接口（DeepSeek / 智谱 / 千帆…），分块翻译 + 失败自动重试
-- 🎨 **中文排版 PDF**：Microsoft Edge 无头模式渲染，内置中文 CSS 与 MathJax 公式支持
+- 🎨 **中文排版 PDF**：默认 Typst 渲染（公式原生支持、离线可用），可选 Edge 无头渲染
 - 📊 **进度可视化**：GUI 实时显示 OCR / 翻译 / 渲染各阶段进度与日志
 
 ## 📋 目录
@@ -34,7 +34,7 @@
 |---|---|
 | Windows | 脚本与 Edge 路径基于 Windows |
 | Python 3.8+ | 建议 3.10+ |
-| Microsoft Edge | 渲染 PDF 需要（系统自带） |
+| Typst | PDF 渲染（默认方案，见安装） |
 | 百度智能云账号 | 开通「文档解析」付费服务 |
 | 大模型 API Key | 任一 OpenAI 兼容接口 |
 
@@ -43,6 +43,13 @@
 ```bash
 pip install -r requirements.txt
 ```
+
+安装 Typst（PDF 渲染，二选一）：
+
+- 下载 [Typst 发布包](https://github.com/typst/typst/releases)（`x86_64-pc-windows-msvc.zip`），解压后将 `typst.exe` 放到 `D:\typst\`（默认查找路径），或放到任意目录并设置环境变量 `TYPST_BIN`
+- 也可将 `typst.exe` 加入 PATH（脚本会通过 `which` 自动找到）
+
+切换回 Edge 渲染：设置 `PDF_RENDERER=edge`（需要 Microsoft Edge 且联网加载 MathJax CDN）。
 
 ## 🔑 获取 API 密钥
 
@@ -118,7 +125,8 @@ pdf_en2cn/
 ├── run_all.py        # 命令行一键流水线
 ├── ocr_convert.py    # PaddleOCR-VL：PDF → 英文 Markdown
 ├── translate_md.py   # 大模型：英文 Markdown → 中文 Markdown
-├── md_to_pdf.py      # Edge 无头：Markdown → PDF
+├── md_to_pdf.py      # 渲染调度（typst/edge）+ Edge 渲染实现
+├── md_to_pdf_typst.py# Typst 渲染：md → 结构化公式 AST → Typst → PDF
 ├── config.py         # 全局配置（密钥/模型/翻译参数，单一来源）
 ├── version.py        # 版本信息（单一来源）
 └── requirements.txt
@@ -126,8 +134,9 @@ pdf_en2cn/
 
 ## ❓ 常见问题
 
-**Q：提示找不到 Edge？**
-请安装 [Microsoft Edge](https://www.microsoft.com/edge)，或修改 `md_to_pdf.py` 中的 `EDGE_CANDIDATES` 路径。
+**Q：提示找不到 Typst / Edge？**
+- Typst（默认渲染器）：下载安装后确认 `D:\typst\typst.exe` 存在，或设置 `TYPST_BIN`
+- Edge（`PDF_RENDERER=edge` 时）：安装 [Microsoft Edge](https://www.microsoft.com/edge)，或修改 `md_to_pdf.py` 中的 `EDGE_CANDIDATES` 路径
 
 **Q：OCR 报「提交解析任务失败」？**
 确认百度控制台已开通「文档解析（PaddleOCR-VL）」服务且账号余额充足。
@@ -139,7 +148,7 @@ pdf_en2cn/
 每个翻译块独立调用大模型，跨块处的术语翻译可能前后不一致，表格/列表在块边界可能轻微错位，属分块翻译的固有局限；`CHUNK_CHARS` 调大可减少边界数量（默认 10 万字符，一般文档 1~3 块）。
 
 **Q：公式显示不正常？**
-PDF 渲染依赖联网加载 MathJax CDN，请保持网络畅通。
+默认 Typst 渲染原生支持公式，离线可用；如改用 Edge 渲染，则依赖联网加载 MathJax CDN。
 
 ## 📄 许可证
 
