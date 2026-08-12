@@ -6,6 +6,7 @@
 用法：python md_to_pdf_typst.py <md文件1> [md文件2 ...]
 """
 
+import base64
 import html as html_lib
 import os
 import re
@@ -14,6 +15,8 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+import requests
 
 import config
 
@@ -316,44 +319,121 @@ def _restore_inline(text, placeholders):
     return text
 
 
-def _img_ok(url, base_dir):
-    """HTTP 图片保留（联网拉取）；本地路径仅当文件存在时保留。"""
-    if url.startswith(("http://", "https://", "data:")):
-        return True
-    if base_dir and os.path.exists(os.path.join(base_dir, url)):
-        return True
-    return os.path.exists(url)
+_IMG_CACHE = {}  # 图片解析缓存：url -> 可加载路径（相对工作目录的文件名）或 None（失败跳过）
+_IMG_SEQ = [0]   # 下载图片的序号
 
 
-def _inline(text, base_dir=None):
+def _sniff_ext(data):
+    """按文件头魔数判断真实图片格式（URL 扩展名不可信，如 .jpg 实为 PNG）。"""
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return ".png"
+    if data[:3] == b"\xff\xd8\xff":
+        return ".jpg"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return ".webp"
+    if data[:6] in (b"GIF87a", b"GIF89a"):
+        return ".gif"
+    if data[:4] == b"<svg":
+        return ".svg"
+    return ".png"
+
+
+def _save_img(data, img_dir):
+    """保存图片数据；img_dir 存在则写入其中并返回相对文件名
+    （typst 对 Windows 绝对路径支持不佳，统一用与 .typ 同目录的相对路径），
+    否则写入系统临时目录返回绝对路径。"""
+    ext = _sniff_ext(data)
+    if img_dir is not None:
+        name = "img_%d%s" % (_IMG_SEQ[0], ext)
+        (img_dir / name).write_bytes(data)
+        _IMG_SEQ[0] += 1
+        return name
+    fd, tmp = tempfile.mkstemp(prefix="pdf_en2cn_img_", suffix=ext)
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+    return Path(tmp).as_posix()
+
+
+def _resolve_img(url, base_dir, img_dir=None):
+    """把图片引用解析为 typst 可加载的路径；失败返回 None（跳过该图）。
+
+    - http(s): 预下载（死链/过期签名 URL 优雅跳过，避免整篇编译失败）
+    - data: base64 内嵌图片：解码落盘
+    - 本地相对/绝对路径：文件存在才返回
+    """
+    if url in _IMG_CACHE:
+        return _IMG_CACHE[url]
+    path = None
+    try:
+        if url.startswith("data:"):
+            m = re.match(r"^data:image/([a-zA-Z0-9.+-]+);base64,(.*)$", url, re.S)
+            if m:
+                path = _save_img(base64.b64decode(m.group(2)), img_dir)
+        elif url.startswith(("http://", "https://")):
+            resp = requests.get(url, timeout=30)
+            if resp.status_code == 200 and resp.content:
+                path = _save_img(resp.content, img_dir)
+        else:
+            p = os.path.join(base_dir, url) if base_dir else url
+            if os.path.exists(p):
+                if img_dir:
+                    with open(p, "rb") as f:
+                        path = _save_img(f.read(), img_dir)
+                else:
+                    path = Path(p).as_posix()
+    except Exception:
+        path = None
+    _IMG_CACHE[url] = path
+    return path
+
+
+def _clear_img_cache():
+    for p in _IMG_CACHE.values():
+        if p and not os.path.isabs(p):
+            continue  # 相对路径文件位于工作目录，随 rmtree 清理
+        if p:
+            try:
+                os.remove(p)
+            except OSError:
+                pass
+    _IMG_CACHE.clear()
+    _IMG_SEQ[0] = 0
+
+
+def _inline(text, base_dir=None, img_dir=None):
     """行内元素转换：加粗/斜体/链接/图片/HTML 标签/特殊字符转义。"""
     placeholders = []
     text = _protect_inline(text, placeholders)
 
-    # 图片（含 HTML <img>）
-    def img_sub(m):
-        url = m.group(2)
-        return '#image("%s")' % url if _img_ok(url, base_dir) else ""
+    def shield(snippet):
+        """生成 typst 指令后立即放入占位符，防止后续 # 转义破坏指令。"""
+        placeholders.append(snippet)
+        return "\x00%d\x00" % (len(placeholders) - 1)
+
+    # 图片（含 HTML <img>）：先解析为可加载路径，再屏蔽
+    def img_sub(url):
+        p = _resolve_img(url, base_dir, img_dir)
+        return shield('#image("%s")' % p) if p else ""
 
     text = re.sub(r"<img[^>]*src=['\"]([^'\"]+)['\"][^>]*>",
-                  lambda m: '#image("%s")' % m.group(1) if _img_ok(m.group(1), base_dir) else "", text)
-    text = IMG_RE.sub(img_sub, text)
-    # 链接
-    text = LINK_RE.sub(lambda m: "#link(\"%s\")[%s]" % (m.group(2), m.group(1)), text)
+                  lambda m: img_sub(m.group(1)), text)
+    text = IMG_RE.sub(lambda m: img_sub(m.group(2)), text)
+    # 链接：同样屏蔽
+    text = LINK_RE.sub(lambda m: shield('#link("%s")[%s]' % (m.group(2), m.group(1))), text)
 
     # 强调：md **bold** -> *bold*；md *italic* / _italic_ -> _italic_
     text = re.sub(r"\*\*\*(.+?)\*\*\*", r"_*\1*_", text)
     text = re.sub(r"\*\*(.+?)\*\*", r"*\1*", text)
     text = re.sub(r"(?<!\*)\*([^*\n]+?)\*(?!\*)", r"_\1_", text)
     text = re.sub(r"(?<!_)_([^_\n]+?)_(?!_)", r"_\1_", text)
-    text = re.sub(r"~~(.+?)~~", r"#strike[\1]", text)
+    text = re.sub(r"~~(.+?)~~", lambda m: shield("#strike[%s]" % m.group(1)), text)
 
     # HTML 行内标签
-    text = re.sub(r"<sub>(.*?)</sub>", r"#sub[\1]", text, flags=re.S)
-    text = re.sub(r"<sup>(.*?)</sup>", r"#sup[\1]", text, flags=re.S)
+    text = re.sub(r"<sub>(.*?)</sub>", lambda m: shield("#sub[%s]" % m.group(1)), text, flags=re.S)
+    text = re.sub(r"<sup>(.*?)</sup>", lambda m: shield("#sup[%s]" % m.group(1)), text, flags=re.S)
     text = re.sub(r"<b>(.*?)</b>", r"*\1*", text, flags=re.S)
     text = re.sub(r"<i>(.*?)</i>", r"_\1_", text, flags=re.S)
-    text = re.sub(r"<u>(.*?)</u>", r"#underline[\1]", text, flags=re.S)
+    text = re.sub(r"<u>(.*?)</u>", lambda m: shield("#underline[%s]" % m.group(1)), text, flags=re.S)
     text = re.sub(r"<br\s*/?>", " \\ ", text)
     text = re.sub(r"<[^>]+>", "", text)
     text = html_lib.unescape(text)
@@ -371,10 +451,10 @@ _ROW_RE = re.compile(r"<t[r|h][^>]*>(.*?)</t[r|h]>", re.S)
 _CELL_RE = re.compile(r"<t[d|h][^>]*>(.*?)</t[d|h]>", re.S)
 
 
-def _html_table_to_typst(block, base_dir=None):
+def _html_table_to_typst(block, base_dir=None, img_dir=None):
     rows = []
     for rm in _ROW_RE.finditer(block):
-        cells = [_inline(cm.group(1).strip(), base_dir).strip() for cm in _CELL_RE.finditer(rm.group(1))]
+        cells = [_inline(cm.group(1).strip(), base_dir, img_dir).strip() for cm in _CELL_RE.finditer(rm.group(1))]
         if cells:
             rows.append(cells)
     if not rows:
@@ -391,7 +471,7 @@ def _html_table_to_typst(block, base_dir=None):
     return "#table(columns: (%s), %s)" % (cols, ", ".join(cells))
 
 
-def _convert(text, base_dir=None):
+def _convert(text, base_dir=None, img_dir=None):
     blocks = []
     lines = text.splitlines()
     i = 0
@@ -420,7 +500,7 @@ def _convert(text, base_dir=None):
                 i += 1
                 line = lines[i]
                 buf.append(line)
-            blocks.append(_html_table_to_typst("\n".join(buf), base_dir))
+            blocks.append(_html_table_to_typst("\n".join(buf), base_dir, img_dir))
             i += 1
             continue
 
@@ -428,7 +508,7 @@ def _convert(text, base_dir=None):
         m = re.match(r"^(#{1,6})\s+(.*)$", line)
         if m:
             level = len(m.group(1))
-            blocks.append("=" * level + " " + _inline(m.group(2), base_dir))
+            blocks.append("=" * level + " " + _inline(m.group(2), base_dir, img_dir))
             i += 1
             continue
 
@@ -436,7 +516,7 @@ def _convert(text, base_dir=None):
         if line.startswith(">"):
             buf = []
             while i < n and lines[i].startswith(">"):
-                buf.append(_inline(lines[i][1:].strip(), base_dir))
+                buf.append(_inline(lines[i][1:].strip(), base_dir, img_dir))
                 i += 1
             blocks.append("#quote[\n%s\n]" % " \\\n".join(buf))
             continue
@@ -451,12 +531,12 @@ def _convert(text, base_dir=None):
         m = re.match(r"^(\s*)([-+*])\s+(.*)$", line)
         if m:
             marker = "-" if m.group(2) in "-*" else "+"
-            blocks.append("%s%s %s" % (m.group(1), marker, _inline(m.group(3), base_dir)))
+            blocks.append("%s%s %s" % (m.group(1), marker, _inline(m.group(3), base_dir, img_dir)))
             i += 1
             continue
         m = re.match(r"^(\s*)\d+[.)]\s+(.*)$", line)
         if m:
-            blocks.append("%s+ %s" % (m.group(1), _inline(m.group(2), base_dir)))
+            blocks.append("%s+ %s" % (m.group(1), _inline(m.group(2), base_dir, img_dir)))
             i += 1
             continue
 
@@ -472,14 +552,14 @@ def _convert(text, base_dir=None):
                 and not re.match(r"^\s*([-+*]|\d+[.)])\s+", lines[i]):
             buf.append(lines[i])
             i += 1
-        blocks.append(_inline("\n".join(buf).strip(), base_dir))
+        blocks.append(_inline("\n".join(buf).strip(), base_dir, img_dir))
 
     return "\n\n".join(b for b in blocks if b.strip())
 
 
-def md_to_typst(text, base_dir=None):
+def md_to_typst(text, base_dir=None, img_dir=None):
     """Markdown -> Typst 源码（含页面/字体设置）。"""
-    return PREAMBLE + "\n" + _convert(text, base_dir)
+    return PREAMBLE + "\n" + _convert(text, base_dir, img_dir)
 
 
 def find_typst():
@@ -499,10 +579,11 @@ def md_to_pdf(md_path, out_pdf) -> None:
     if not typst:
         raise RuntimeError("未找到 typst，请安装或设置环境变量 TYPST_BIN（如 D:\\typst\\typst.exe）")
 
-    source = md_to_typst(md_path.read_text(encoding="utf-8"), base_dir=md_path.parent)
-
     workdir = Path(tempfile.mkdtemp(prefix="pdf_en2cn_typst_"))
     try:
+        # 先建工作目录：下载的图片写入其中，源文件用相对路径引用（typst 不支持 Windows 绝对路径）
+        source = md_to_typst(md_path.read_text(encoding="utf-8"),
+                             base_dir=md_path.parent, img_dir=workdir)
         tmp_typ = workdir / (md_path.stem + ".typ")
         tmp_typ.write_text(source, encoding="utf-8")
         cmd = [typst, "compile", str(tmp_typ), str(out_pdf.resolve())]
@@ -512,6 +593,7 @@ def md_to_pdf(md_path, out_pdf) -> None:
             raise RuntimeError("typst 未生成有效 PDF")
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
+        _clear_img_cache()
 
 
 def main() -> None:
