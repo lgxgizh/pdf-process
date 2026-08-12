@@ -1,86 +1,142 @@
-# PDF 中文转换工具
+# pdf_en2cn
 
-将英文 PDF 一键转换为中文 PDF：**PDF → OCR → 大模型翻译 → PDF**。
+> 英文 PDF → 中文 PDF 一键转换工具：OCR 识别 → 大模型翻译 → PDF 渲染
 
-## 功能
+![Python](https://img.shields.io/badge/Python-3.8%2B-blue)
+![Platform](https://img.shields.io/badge/Platform-Windows-lightgrey)
+![Version](https://img.shields.io/badge/version-0.0.1-orange)
+![License](https://img.shields.io/badge/License-MIT-green)
 
-- 使用百度智能云「文档解析（PaddleOCR-VL）」将 PDF 识别为英文 Markdown
-- 使用大模型（OpenAI 兼容接口，如 DeepSeek）将 Markdown 翻译为简体中文
-- 使用 Microsoft Edge 无头模式将中文 Markdown 渲染为 PDF（支持表格、公式 MathJax、代码块）
-- 提供图形界面（Tkinter）和命令行两种使用方式
+基于 [百度智能云 PaddleOCR-VL 文档解析](https://ai.baidu.com/ai-doc/OCR/3mi73at9o) + OpenAI 兼容大模型接口（如 DeepSeek），把英文 PDF 文档转换成排版良好的中文 PDF，支持表格、公式、代码块。
 
-## 安装
+## ✨ 功能特性
+
+- 🖥️ **双入口**：Tkinter 图形界面 + 命令行一键流水线
+- 📄 **高质量 OCR**：PaddleOCR-VL 文档解析，保留 Markdown 结构与表格/公式
+- 🌐 **大模型翻译**：OpenAI 兼容接口（DeepSeek / 智谱 / 千帆…），分块翻译 + 失败自动重试
+- 🎨 **中文排版 PDF**：Microsoft Edge 无头模式渲染，内置中文 CSS 与 MathJax 公式支持
+- 📊 **进度可视化**：GUI 实时显示 OCR / 翻译 / 渲染各阶段进度与日志
+
+## 📋 目录
+
+- [环境要求](#-环境要求)
+- [安装](#-安装)
+- [获取 API 密钥](#-获取-api-密钥)
+- [快速开始](#-快速开始)
+- [输出说明](#-输出说明)
+- [项目结构](#-项目结构)
+- [常见问题](#-常见问题)
+- [许可证](#-许可证)
+
+## 🖥️ 环境要求
+
+| 依赖 | 说明 |
+|---|---|
+| Windows | 脚本与 Edge 路径基于 Windows |
+| Python 3.8+ | 建议 3.10+ |
+| Microsoft Edge | 渲染 PDF 需要（系统自带） |
+| 百度智能云账号 | 开通「文档解析」付费服务 |
+| 大模型 API Key | 任一 OpenAI 兼容接口 |
+
+## 🔧 安装
 
 ```bash
 pip install -r requirements.txt
 ```
 
-依赖系统：Windows + Microsoft Edge（`md_to_pdf.py` 依赖）。
+## 🔑 获取 API 密钥
 
-## 密钥配置
+本工具需要两类密钥，均可在界面或环境变量中配置。
 
-以下 API 密钥必须在使用前配置，推荐通过环境变量设置（也支持直接修改脚本顶部配置区）：
+### 1. 百度智能云（OCR，付费）
 
-| 环境变量 | 用途 | 获取地址 |
-|---|---|---|
-| `BAIDU_API_KEY` / `BAIDU_SECRET_KEY` | PaddleOCR-VL 文档解析 | https://console.bce.baidu.com/ai/#/ai/ocr/overview/index |
-| `LLM_API_KEY` | 大模型翻译（OpenAI 兼容） | 如 https://platform.deepseek.com |
+1. 注册/登录 [百度智能云](https://console.bce.baidu.com/) 并完成实名认证；
+2. 进入 [文字识别控制台](https://console.bce.baidu.com/ai/#/ai/ocr/overview/index)，首次使用按引导**开通「文档解析（PaddleOCR-VL）」**服务；
+3. 在控制台创建应用（或使用默认应用），记下 **API Key** 和 **Secret Key**；
+4. 计费按解析页数/次数，具体价格见控制台 [价格说明](https://cloud.baidu.com/doc/OCR/s/2lbwlpchfa)。
 
-```bash
+### 2. 大模型翻译（按量付费）
+
+以 DeepSeek 为例（其他 OpenAI 兼容服务同理）：
+
+1. 注册 [DeepSeek 开放平台](https://platform.deepseek.com) 并充值；
+2. 进入「API Keys」→「创建 API Key」，复制形如 `sk-xxxx` 的密钥（仅显示一次，请妥善保存）；
+3. 接口地址：`https://api.deepseek.com`；常用模型：`deepseek-chat`（详见平台模型列表）。
+
+### 3. 配置密钥
+
+环境变量方式（推荐，避免密钥写进代码）：
+
+```powershell
 # Windows PowerShell
-$env:BAIDU_API_KEY = "your_baidu_api_key"
-$env:BAIDU_SECRET_KEY = "your_baidu_secret_key"
-$env:LLM_API_KEY = "your_llm_api_key"
+$env:BAIDU_API_KEY = "你的百度API Key"
+$env:BAIDU_SECRET_KEY = "你的百度Secret Key"
+$env:LLM_API_KEY = "你的大模型API Key"
 
-# 可选：接口地址与模型名
+# 可选：大模型接口与模型名（默认 DeepSeek）
 $env:LLM_API_BASE = "https://api.deepseek.com"
 $env:LLM_MODEL = "deepseek-chat"
 ```
 
-## 使用
+或在各脚本顶部「配置区」直接填入（`run_all.py` / `translate_md.py`）。
 
-### 图形界面
+## 🚀 快速开始
+
+### 方式一：图形界面
 
 ```bash
 python app.py
 ```
 
-依次填写密钥 → 添加 PDF 文件 → 选择输出目录 → 点击「开始转换」。
+1. 填写密钥；2. 添加 PDF 文件；3. 选择输出目录（可留空）；4. 点击「开始转换」。
 
-### 命令行
-
-处理当前目录全部 PDF：
+### 方式二：命令行
 
 ```bash
+# 处理当前目录全部 PDF
 python run_all.py
-```
 
-处理指定文件：
-
-```bash
+# 或指定文件
 python run_all.py a.pdf b.pdf
 ```
 
-## 模块说明
+## 📁 输出说明
 
-| 模块 | 作用 |
+对每个输入 `name.pdf`，在输出目录生成：
+
+| 文件 | 内容 |
 |---|---|
-| `app.py` | Tkinter 图形界面（支持多文件、进度条、日志） |
-| `ocr_convert.py` | 调用百度 PaddleOCR-VL 接口，PDF → 英文 Markdown |
-| `translate_md.py` | 调用大模型翻译接口，英文 Markdown → 中文 Markdown（分块翻译，自动断点重试） |
-| `md_to_pdf.py` | Markdown → HTML（含 CSS/MathJax）→ Edge 无头打印 PDF |
-| `run_all.py` | 命令行一键流水线 |
+| `name.md` | OCR 识别的英文 Markdown |
+| `name_zh.md` | 中文翻译 Markdown |
+| `name_zh.pdf` | 中文 PDF（最终产物） |
 
-## 输出
+## 🗂️ 项目结构
 
-对每个输入 `name.pdf` 生成：
+```
+pdf_en2cn/
+├── app.py            # Tkinter 图形界面
+├── run_all.py        # 命令行一键流水线
+├── ocr_convert.py    # PaddleOCR-VL：PDF → 英文 Markdown
+├── translate_md.py   # 大模型：英文 Markdown → 中文 Markdown
+├── md_to_pdf.py      # Edge 无头：Markdown → PDF
+├── version.py        # 版本信息（单一来源）
+└── requirements.txt
+```
 
-- `name.md` — OCR 识别的英文 Markdown
-- `name_zh.md` — 中文翻译 Markdown
-- `name_zh.pdf` — 中文 PDF
+## ❓ 常见问题
 
-## 注意事项
+**Q：提示找不到 Edge？**
+请安装 [Microsoft Edge](https://www.microsoft.com/edge)，或修改 `md_to_pdf.py` 中的 `EDGE_CANDIDATES` 路径。
 
-- 百度 PaddleOCR-VL 为付费服务，请先在控制台开通对应权限。
-- 大文件翻译耗时较长，`translate_md.py` 会按块翻译并在失败时自动重试。
-- 翻译质量取决于所选模型，建议使用能力较强的模型。
+**Q：OCR 报「提交解析任务失败」？**
+确认百度控制台已开通「文档解析（PaddleOCR-VL）」服务且账号余额充足。
+
+**Q：翻译很慢？**
+大文件会分块调用大模型，属正常现象；可调大 `translate_md.py` 中的 `CHUNK_CHARS` 减少块数（注意模型上下文限制）。
+
+**Q：公式显示不正常？**
+PDF 渲染依赖联网加载 MathJax CDN，请保持网络畅通。
+
+## 📄 许可证
+
+[MIT](LICENSE)

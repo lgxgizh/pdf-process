@@ -16,9 +16,10 @@ from tkinter import filedialog, messagebox, ttk
 import ocr_convert
 import translate_md
 import md_to_pdf
+from version import __version__
 
 APP_TITLE = "PDF 中文转换工具"
-APP_VERSION = "1.0"
+APP_VERSION = __version__
 
 DEFAULT_API_BASE = "https://api.deepseek.com"
 DEFAULT_MODEL = "deepseek-v4-flash"
