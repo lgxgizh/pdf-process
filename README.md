@@ -78,7 +78,7 @@ $env:LLM_API_BASE = "https://api.deepseek.com"
 $env:LLM_MODEL = "deepseek-chat"
 ```
 
-或在各脚本顶部「配置区」直接填入（`run_all.py` / `translate_md.py`）。
+或编辑 `config.py` 直接填入（所有脚本统一读取该文件）。
 
 ## 🚀 快速开始
 
@@ -119,6 +119,7 @@ pdf_en2cn/
 ├── ocr_convert.py    # PaddleOCR-VL：PDF → 英文 Markdown
 ├── translate_md.py   # 大模型：英文 Markdown → 中文 Markdown
 ├── md_to_pdf.py      # Edge 无头：Markdown → PDF
+├── config.py         # 全局配置（密钥/模型/翻译参数，单一来源）
 ├── version.py        # 版本信息（单一来源）
 └── requirements.txt
 ```
@@ -132,7 +133,10 @@ pdf_en2cn/
 确认百度控制台已开通「文档解析（PaddleOCR-VL）」服务且账号余额充足。
 
 **Q：翻译很慢？**
-大文件会分块调用大模型，属正常现象；可调大 `translate_md.py` 中的 `CHUNK_CHARS` 减少块数（注意模型上下文限制）。
+大文件会分块调用大模型，属正常现象；可调大 `config.py` 中的 `CHUNK_CHARS` 减少块数（注意模型上下文限制）。
+
+**Q：跨块翻译可能不一致？**
+每个翻译块独立调用大模型，跨块处的术语翻译可能前后不一致，表格/列表在块边界可能轻微错位，属分块翻译的固有局限；`CHUNK_CHARS` 调大可减少边界数量。
 
 **Q：公式显示不正常？**
 PDF 渲染依赖联网加载 MathJax CDN，请保持网络畅通。

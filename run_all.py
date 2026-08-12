@@ -3,12 +3,12 @@
 
 用法：
     1. 设置环境变量 BAIDU_API_KEY / BAIDU_SECRET_KEY / LLM_API_KEY
-       （或修改下方配置区，直接填入密钥）
+       （或编辑 config.py 直接填入）
     2. python run_all.py                # 自动处理当前目录全部 *.pdf
        python run_all.py a.pdf b.pdf    # 或指定若干 pdf
     输出：每个 pdf 生成同名 .md（英文）、同名_zh.md（中文）、同名_zh.pdf（中文 PDF）
 
-依赖模块：ocr_convert.py / translate_md.py / md_to_pdf.py（同目录）
+依赖模块：ocr_convert.py / translate_md.py / md_to_pdf.py / config.py（同目录）
 依赖库：requests、markdown；系统需安装 Microsoft Edge。
 """
 
@@ -19,29 +19,18 @@ import sys
 import ocr_convert
 import translate_md
 import md_to_pdf
-
-# ==================== 配置区 ====================
-# 密钥优先从环境变量读取，也可直接修改下面的值。
-# 环境变量：BAIDU_API_KEY / BAIDU_SECRET_KEY / LLM_API_KEY
-# PaddleOCR-VL（获取：https://console.bce.baidu.com/ai/#/ai/ocr/overview/index）
-BAIDU_API_KEY = os.environ.get("BAIDU_API_KEY", "")
-BAIDU_SECRET_KEY = os.environ.get("BAIDU_SECRET_KEY", "")
-
-# 大模型翻译（OpenAI 兼容接口，如 DeepSeek / 智谱 / 千帆等）
-LLM_API_KEY = os.environ.get("LLM_API_KEY", "")
-LLM_API_BASE = "https://api.deepseek.com"
-LLM_MODEL = "deepseek-v4-flash"
-# ===============================================
+import config
 
 
 def validate_config():
     missing = []
-    if not BAIDU_API_KEY or not BAIDU_SECRET_KEY:
+    if not config.BAIDU_API_KEY or not config.BAIDU_SECRET_KEY:
         missing.append("BAIDU_API_KEY/BAIDU_SECRET_KEY")
-    if not LLM_API_KEY:
+    if not config.LLM_API_KEY:
         missing.append("LLM_API_KEY")
     if missing:
-        raise SystemExit("配置缺失，请设置环境变量 BAIDU_API_KEY/BAIDU_SECRET_KEY/LLM_API_KEY（或修改 run_all.py 顶部配置区）：%s" % "、".join(missing))
+        raise SystemExit("配置缺失，请设置环境变量 BAIDU_API_KEY/BAIDU_SECRET_KEY/LLM_API_KEY（或编辑 config.py）：%s"
+                         % "、".join(missing))
 
 
 def collect_pdfs(args):
@@ -84,13 +73,7 @@ def main():
     pdfs = collect_pdfs(sys.argv[1:])
     print("共 %d 个 PDF 待处理：%s" % (len(pdfs), "、".join(os.path.basename(p) for p in pdfs)))
 
-    # 注入配置到子模块
-    ocr_convert.API_KEY = BAIDU_API_KEY
-    ocr_convert.SECRET_KEY = BAIDU_SECRET_KEY
-    translate_md.API_KEY = LLM_API_KEY
-    translate_md.API_BASE = LLM_API_BASE
-    translate_md.MODEL = LLM_MODEL
-    translate_md.AUTO_PDF = False  # PDF 由本脚本负责
+    config.AUTO_PDF = False  # PDF 由本脚本负责
 
     print("获取百度 access_token ...")
     token = ocr_convert.get_access_token()

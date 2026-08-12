@@ -6,9 +6,13 @@
 用法：python md_to_pdf.py <md文件1> [md文件2 ...]
 """
 
+import html
 import os
+import re
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import markdown
@@ -17,6 +21,21 @@ EDGE_CANDIDATES = [
     r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
     r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
 ]
+
+# 轻量 HTML 消毒（防御来自 md 的恶意内容，本地渲染前清理）
+_SCRIPT_RE = re.compile(r"(?is)<script\b[^>]*>.*?</script>")
+_JS_URL_RE = re.compile(r"(?i)\b(src|href)\s*=\s*[\"']?\s*javascript:")
+_EVENT_HANDLERS = ("click|load|error|mouseover|mouseout|mousedown|mouseup|dblclick|"
+                   "keydown|keyup|keypress|change|submit|focus|blur|scroll|input|select|wheel")
+_EVENT_ATTR_RE = re.compile(r"(?i)\s+on(?:%s)\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s>]+)" % _EVENT_HANDLERS)
+
+
+def sanitize_html(text):
+    """移除 script 标签、javascript: URL 与事件属性（不影响正常表格/图片标签）。"""
+    text = _SCRIPT_RE.sub("", text)
+    text = _JS_URL_RE.sub(r"\1=\"#\"", text)
+    text = _EVENT_ATTR_RE.sub("", text)
+    return text
 
 
 def find_edge():
@@ -59,34 +78,36 @@ window.MathJax = { tex: { inlineMath: [['$', '$']], displayMath: [['$$', '$$']] 
 def md_to_pdf(md_path, out_pdf) -> None:
     md_path = Path(md_path)
     out_pdf = Path(out_pdf)
-    text = md_path.read_text(encoding="utf-8")
+    text = sanitize_html(md_path.read_text(encoding="utf-8"))
     body = markdown.markdown(text, extensions=["tables", "fenced_code"])
-    html = (
+    title = html.escape(md_path.stem)
+    html_doc = (
         "<!DOCTYPE html><html lang='zh-CN'><head><meta charset='utf-8'>"
         "<title>%s</title><style>%s</style>%s</head><body>%s</body></html>"
-    ) % (md_path.stem, CSS, MATHJAX, body)
+    ) % (title, CSS, MATHJAX, body)
 
-    tmp_html = md_path.with_name(md_path.stem + "_tmp.html")
-    tmp_html.write_text(html, encoding="utf-8")
-
-    uri = tmp_html.resolve().as_uri()
-    out_uri = str(out_pdf.resolve())
-    edge = EDGE or find_edge()
-    if not edge:
-        raise RuntimeError("未找到 Microsoft Edge，请安装 Edge 浏览器")
-    cmd = [
-        edge, "--headless=new", "--disable-gpu",
-        "--no-pdf-header-footer", "--no-shrink-to-fit",
-        "--virtual-time-budget=20000",
-        "--print-to-pdf=%s" % out_uri, uri,
-    ]
+    workdir = Path(tempfile.mkdtemp(prefix="pdf_en2cn_"))
     try:
+        tmp_html = workdir / (md_path.stem + ".html")
+        tmp_html.write_text(html_doc, encoding="utf-8")
+
+        edge = EDGE or find_edge()
+        if not edge:
+            raise RuntimeError("未找到 Microsoft Edge，请安装 Edge 浏览器")
+        cmd = [
+            edge, "--headless=new", "--disable-gpu",
+            "--no-pdf-header-footer", "--no-shrink-to-fit",
+            "--virtual-time-budget=20000",
+            "--user-data-dir=%s" % (workdir / "edge_profile"),
+            "--print-to-pdf=%s" % str(out_pdf.resolve()),
+            tmp_html.resolve().as_uri(),
+        ]
         subprocess.run(cmd, check=True, timeout=180,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         if not out_pdf.exists() or out_pdf.stat().st_size == 0:
             raise RuntimeError("Edge 未生成有效 PDF")
     finally:
-        tmp_html.unlink(missing_ok=True)
+        shutil.rmtree(workdir, ignore_errors=True)
 
 
 def main() -> None:

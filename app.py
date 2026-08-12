@@ -7,7 +7,6 @@
 
 import os
 import queue
-import sys
 import threading
 
 import tkinter as tk
@@ -16,27 +15,11 @@ from tkinter import filedialog, messagebox, ttk
 import ocr_convert
 import translate_md
 import md_to_pdf
+import config
 from version import __version__
 
 APP_TITLE = "PDF 中文转换工具"
 APP_VERSION = __version__
-
-DEFAULT_API_BASE = "https://api.deepseek.com"
-DEFAULT_MODEL = "deepseek-v4-flash"
-
-
-class QueueStream:
-    """把 print 输出重定向到队列，由 UI 线程消费。"""
-
-    def __init__(self, q):
-        self.q = q
-
-    def write(self, s):
-        if s:
-            self.q.put(("log", s))
-
-    def flush(self):
-        pass
 
 
 class App:
@@ -54,8 +37,6 @@ class App:
         self.root.geometry("760x800")
         self.root.minsize(680, 600)
 
-        pad = {"padx": 8, "pady": 4}
-
         top = ttk.Frame(self.root, padding=10)
         top.pack(fill="x")
         ttk.Label(top, text=APP_TITLE, font=("Microsoft YaHei", 14, "bold")).pack(anchor="w")
@@ -69,8 +50,8 @@ class App:
         self.var_baidu_key = tk.StringVar()
         self.var_baidu_secret = tk.StringVar()
         self.var_llm_key = tk.StringVar()
-        self.var_llm_base = tk.StringVar(value=DEFAULT_API_BASE)
-        self.var_llm_model = tk.StringVar(value=DEFAULT_MODEL)
+        self.var_llm_base = tk.StringVar(value=config.LLM_API_BASE)
+        self.var_llm_model = tk.StringVar(value=config.LLM_MODEL)
 
         rows = [
             ("PaddleOCR-VL API Key", self.var_baidu_key, True),
@@ -212,61 +193,72 @@ class App:
         self.btn_run.config(state="disabled")
         self.var_status.set("准备中…")
 
-        ocr_convert.API_KEY = self.var_baidu_key.get().strip()
-        ocr_convert.SECRET_KEY = self.var_baidu_secret.get().strip()
-        translate_md.API_KEY = self.var_llm_key.get().strip()
-        translate_md.API_BASE = self.var_llm_base.get().strip() or DEFAULT_API_BASE
-        translate_md.MODEL = self.var_llm_model.get().strip() or DEFAULT_MODEL
-        translate_md.AUTO_PDF = False
+        config.BAIDU_API_KEY = self.var_baidu_key.get().strip()
+        config.BAIDU_SECRET_KEY = self.var_baidu_secret.get().strip()
+        config.LLM_API_KEY = self.var_llm_key.get().strip()
+        config.LLM_API_BASE = self.var_llm_base.get().strip() or config.LLM_API_BASE
+        config.LLM_MODEL = self.var_llm_model.get().strip() or config.LLM_MODEL
+        config.AUTO_PDF = False
 
         pdfs = list(self.pdf_files)
         outdir = self.var_outdir.get().strip() or None
 
-        old_stdout = sys.stdout
-        sys.stdout = QueueStream(self.q)
+        def log(msg):
+            self.q.put(("log", msg))
 
         def worker():
             try:
-                self.q.put(("log", "获取 access_token ..."))
+                log("获取 access_token ...")
                 token = ocr_convert.get_access_token()
+                failures = []
                 for i, pdf in enumerate(pdfs, 1):
-                    self.q.put(("log", "[%d/%d] 处理：%s" % (i, len(pdfs), os.path.basename(pdf))))
-                    self._process_one(token, pdf, outdir, i, len(pdfs))
-                self.q.put(("done", "全部处理完成"))
+                    name = os.path.basename(pdf)
+                    log("[%d/%d] 处理：%s" % (i, len(pdfs), name))
+                    try:
+                        self._process_one(token, pdf, outdir, i, len(pdfs), log)
+                    except Exception as e:
+                        failures.append(name)
+                        log("[失败] %s：%s" % (name, e))
+                        self.q.put(("status", "第 %d/%d 个文件：%s 失败" % (i, len(pdfs), name)))
+                if failures:
+                    self.q.put(("done", "处理完成，%d 个文件失败：%s" % (len(failures), "、".join(failures))))
+                else:
+                    self.q.put(("done", "全部处理完成"))
             except Exception as e:
                 self.q.put(("done", "出错：%s" % e))
 
         threading.Thread(target=worker, daemon=True).start()
-        sys.stdout = old_stdout
 
-    def _process_one(self, token, pdf, outdir, idx, total):
+    def _process_one(self, token, pdf, outdir, idx, total, log):
         stem = os.path.splitext(os.path.basename(pdf))[0]
         src_dir = os.path.dirname(pdf) or "."
         outdir = outdir or src_dir
         prefix = "第 %d/%d 个文件：%s：" % (idx, total, stem)
 
         # 1. OCR
-        self.q.put(("log", "  [1/3] PaddleOCR-VL 识别中..."))
+        log("  [1/3] PaddleOCR-VL 识别中...")
         self.q.put(("status", prefix + "正在OCR解析(PaddleOCR-VL)…"))
-        ocr_convert.ocr_pdf(token, pdf, on_progress=lambda m: self.q.put(("status", prefix + m)))
+        ocr_convert.ocr_pdf(token, pdf,
+                            on_progress=lambda m: self.q.put(("status", prefix + m)), log=log)
         en_md = os.path.join(src_dir, stem + ".md")
 
         # 2. 翻译
         zh_md = os.path.join(outdir, stem + "_zh.md")
-        self.q.put(("log", "  [2/3] 大模型翻译中（大文件需等待数分钟）..."))
+        log("  [2/3] 大模型翻译中（大文件需等待数分钟）...")
         self.q.put(("status", prefix + "正在翻译 0%"))
         translate_md.translate_md(
             en_md, zh_md,
             on_progress=lambda pct: self.q.put(("progress", prefix + "正在翻译 %d%%" % pct, pct)),
+            log=log,
         )
 
         # 3. PDF
         zh_pdf = os.path.join(outdir, stem + "_zh.pdf")
-        self.q.put(("log", "  [3/3] Edge 生成 PDF 中..."))
+        log("  [3/3] Edge 生成 PDF 中...")
         self.q.put(("status", prefix + "正在生成PDF…"))
         md_to_pdf.md_to_pdf(zh_md, zh_pdf)
         self.q.put(("status", prefix + "完成"))
-        self.q.put(("log", "  完成：%s" % zh_pdf))
+        log("  完成：%s" % zh_pdf)
 
     def _on_done(self, msg):
         self.busy = False

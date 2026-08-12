@@ -3,7 +3,7 @@
 翻译完成后自动调用 md_to_pdf.py 转为 PDF。
 
 用法：
-    1. 填入下方配置区的大模型 API Key（如 DeepSeek / 智谱 / 百度千帆等 OpenAI 兼容接口）
+    1. 设置环境变量 LLM_API_KEY（或编辑 config.py 填入密钥）
     2. python translate_md.py <md文件1> [md文件2 ...]
        输出：<原名>_zh.md 和 <原名>_zh.pdf
 """
@@ -15,14 +15,7 @@ from pathlib import Path
 
 import requests
 
-# ==================== 配置区 ====================
-API_KEY = ""                 # 大模型 API Key
-API_BASE = "https://api.deepseek.com"   # OpenAI 兼容接口地址，注意去掉结尾斜杠
-MODEL = "deepseek-v4-flash"      # 模型名，如 deepseek-v4-flash / glm-4-plus / qwen-plus
-CHUNK_CHARS = 6000           # 每个翻译块的最大字符数（按行切分，不截断行）
-MAX_RETRY = 3                # 单块失败重试次数
-AUTO_PDF = True              # 翻译完成后自动调用 md_to_pdf.py 转 PDF
-# ===============================================
+import config
 
 SYSTEM_PROMPT = (
     "你是一名专业的技术标准文档翻译，将用户提供的英文内容翻译为简体中文。"
@@ -58,59 +51,70 @@ def split_into_chunks(text, max_chars):
     return chunks
 
 
-def translate_chunk(chunk, retries=MAX_RETRY):
+def translate_chunk(chunk, retries=None, out=None):
+    """翻译单个块；按原块行结构补回块尾换行，保证拼接后 Markdown 结构不变。"""
+    if retries is None:
+        retries = config.MAX_RETRY
+    if out is None:
+        out = print
     headers = {
-        "Authorization": "Bearer " + API_KEY,
+        "Authorization": "Bearer " + config.LLM_API_KEY,
         "Content-Type": "application/json",
     }
     payload = {
-        "model": MODEL,
+        "model": config.LLM_MODEL,
         "messages": [
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": chunk},
         ],
         "temperature": 0.2,
     }
-    url = API_BASE.rstrip("/") + "/chat/completions"
+    url = config.LLM_API_BASE.rstrip("/") + "/chat/completions"
     for attempt in range(1, retries + 1):
         try:
             resp = requests.post(url, headers=headers, json=payload, timeout=300)
             resp.raise_for_status()
             data = resp.json()
-            return data["choices"][0]["message"]["content"].strip()
+            content = data["choices"][0]["message"]["content"]
         except Exception as e:
             if attempt == retries:
                 raise
-            print("    第 %d 次调用失败（%s），%d 秒后重试..." % (attempt, e, 5 * attempt))
+            out("    第 %d 次调用失败（%s），%d 秒后重试..." % (attempt, e, 5 * attempt))
             time.sleep(5 * attempt)
+            continue
+        if chunk.endswith("\n") and not content.endswith("\n"):
+            content += "\n"
+        return content
 
 
-def translate_md(md_path, out_path, on_progress=None):
+def translate_md(md_path, out_path, on_progress=None, log=None):
+    """翻译整个 md 文件：分块 -> 逐块翻译 -> 按原行结构拼接写出。"""
+    out = log or print
     md_path = Path(md_path)
     out_path = Path(out_path)
     text = md_path.read_text(encoding="utf-8")
-    chunks = split_into_chunks(text, CHUNK_CHARS)
+    chunks = split_into_chunks(text, config.CHUNK_CHARS)
     total = len(chunks)
     total_chars = sum(len(c) for c in chunks)
-    print("%s：共 %d 块，开始翻译..." % (md_path.name, total))
+    out("%s：共 %d 块，开始翻译..." % (md_path.name, total))
 
     translated = []
     processed = 0
     for i, chunk in enumerate(chunks, 1):
-        print("  翻译中 %d/%d（%d 字符）..." % (i, total, len(chunk)))
+        out("  翻译中 %d/%d（%d 字符）..." % (i, total, len(chunk)))
         translated.append(translate_chunk(chunk))
         processed += len(chunk)
         if on_progress:
             pct = min(100, int(processed * 100 / total_chars)) if total_chars else 100
             on_progress(pct)
 
-    out_path.write_text("\n".join(translated), encoding="utf-8")
-    print("翻译完成：%s" % out_path)
+    out_path.write_text("".join(translated), encoding="utf-8")
+    out("翻译完成：%s" % out_path)
 
 
 def main():
-    if not API_KEY:
-        raise SystemExit("请先在脚本顶部配置区填入 API_KEY")
+    if not config.LLM_API_KEY:
+        raise SystemExit("请先设置环境变量 LLM_API_KEY（或编辑 config.py）")
     if len(sys.argv) < 2:
         raise SystemExit("用法：python translate_md.py <md文件1> [md文件2 ...]")
 
@@ -126,12 +130,15 @@ def main():
             print("翻译失败 %s：%s" % (md_path.name, e))
             continue
 
-        if AUTO_PDF:
+        if config.AUTO_PDF:
             print("  正在转 PDF...")
-            subprocess.run(
-                [sys.executable, str(Path(__file__).with_name("md_to_pdf.py")), str(out_md)],
-                check=True,
-            )
+            try:
+                subprocess.run(
+                    [sys.executable, str(Path(__file__).with_name("md_to_pdf.py")), str(out_md)],
+                    check=True,
+                )
+            except Exception as e:
+                print("  转 PDF 失败 %s：%s" % (out_md.name, e))
 
 
 if __name__ == "__main__":
