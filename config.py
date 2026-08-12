@@ -17,6 +17,10 @@ LLM_API_BASE = os.environ.get("LLM_API_BASE", "https://api.deepseek.com")
 LLM_MODEL = os.environ.get("LLM_MODEL", "deepseek-v4-flash")
 
 # 翻译参数
-CHUNK_CHARS = 6000      # 每个翻译块的最大字符数（按行切分，不截断行）
-MAX_RETRY = 3           # 单块失败重试次数
-AUTO_PDF = True         # 翻译完成后自动调用 md_to_pdf.py 转 PDF（GUI/流水线会置 False）
+# deepseek v4：上下文 1M / 输出上限 384K token。
+# 100000 字符 ≈ 2.5 万输入 token，译出约 3.8~5 万输出 token（中文输出约为原文 1.5~2 倍），
+# 远低于 384K 上限且留足余量，避免超长输出被截断或内容漂移；小文档自动退化为单次调用。
+CHUNK_CHARS = int(os.environ.get("CHUNK_CHARS", "100000"))
+MAX_RETRY = 3            # 单块失败重试次数
+LLM_REQUEST_TIMEOUT = int(os.environ.get("LLM_REQUEST_TIMEOUT", "1800"))  # 秒；大块翻译输出 5 万 token 需 10~20 分钟
+AUTO_PDF = True          # 翻译完成后自动调用 md_to_pdf.py 转 PDF（GUI/流水线会置 False）

@@ -72,7 +72,7 @@ def translate_chunk(chunk, retries=None, out=None):
     url = config.LLM_API_BASE.rstrip("/") + "/chat/completions"
     for attempt in range(1, retries + 1):
         try:
-            resp = requests.post(url, headers=headers, json=payload, timeout=300)
+            resp = requests.post(url, headers=headers, json=payload, timeout=config.LLM_REQUEST_TIMEOUT)
             resp.raise_for_status()
             data = resp.json()
             content = data["choices"][0]["message"]["content"]
