@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# 密钥（如使用 .env 请自行加载）
+.env
+.env.*
+
+# 构建产物
+dist/
+build/
+*.spec
+
+# 测试输入（含版权材料，不入库）
+test_input/
+
+# 内部文档
+docs/
+
+# 流水线输出文件
+*_zh.md
+*_zh.pdf
+*.pdf
+
+# 保留 README
+!README.md
