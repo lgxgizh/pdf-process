@@ -2,9 +2,11 @@
 
 > 英文 PDF → 中文 PDF 一键转换工具：OCR 识别 → 大模型翻译 → PDF 渲染
 
+**[English](README.en.md) | 简体中文**
+
 ![Python](https://img.shields.io/badge/Python-3.8%2B-blue)
 ![Platform](https://img.shields.io/badge/Platform-Windows-lightgrey)
-![Version](https://img.shields.io/badge/version-0.0.4-orange)
+![Version](https://img.shields.io/badge/version-0.0.5-orange)
 ![License](https://img.shields.io/badge/License-MIT-green)
 
 基于 [百度智能云 PaddleOCR-VL 文档解析](https://ai.baidu.com/ai-doc/OCR/3mi73at9o) + OpenAI 兼容大模型接口（如 DeepSeek），把英文 PDF 文档转换成排版良好的中文 PDF，支持表格、公式、代码块。
